@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+*.xlsx
+*.json
+.venv/
+_uploads/
+dist/
+build/
+*.spec

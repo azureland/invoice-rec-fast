@@ -1,12 +1,8 @@
-"""Regex-based invoice field extraction."""
+"""Regex-based invoice field extraction (multilingual)."""
 import re
 
 
 def extract_fields(text: str) -> dict:
-    """Extract structured fields from text using regex.
-
-    Returns dict with: amount, currency, invoice_no, date, invoice_period.
-    """
     return {
         "amount": _extract_amount(text),
         "currency": _extract_currency(text),
@@ -17,48 +13,47 @@ def extract_fields(text: str) -> dict:
 
 
 def _extract_amount(text: str) -> str | None:
-    # Priority 1: explicit "Amount Due" in any language
-    m = re.search(
-        r"(?:Amount\s*Due|Montant\s*(?:de la facture\s*)?(?:dû|Total à Payer)|Importe\s*(?:de factura\s*)?(?:adeudado|Total a Pagar)|Należna\s+kwota|Całkowita\s+kwota)\s*\n?\s*([\d.,]+)\s*[A-Z]{3}",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1).replace(",", ".").replace(" ", "")
-
-    # Priority 2: "Total Amount Due" / "Montant Total" as standalone line
-    m = re.search(
-        r"(?:Total|Montant|Importe|Całkowita)\s+Amount\s+Due\s*\n?\s*([\d.,]+)\s*[A-Z]{3}",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1).replace(",", ".").replace(" ", "")
-
-    # Priority 3: line ending with "à Payer" / "a Pagar"
-    m = re.search(
-        r"(?:Total\s+)?(?:Montant\s+)?(?:Importe\s+)?Total\s+(?:à\s+Payer|a\s+Pagar)\s*\n?\s*([\d.,]+)\s*[A-Z]{3}",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1).replace(",", ".").replace(" ", "")
-
-    # Priority 4: Suma / Subtotal
-    m = re.search(r"(?:Subtotal|Suma)\s+częściowa[^\n]*\n\s*([\d.,]+)\s+[A-Z]{3}", text, re.IGNORECASE)
-    if m:
-        return m.group(1).replace(",", ".").replace(" ", "")
-
+    patterns = [
+        # EN: Total Amount Due / Invoice Amount Due / Amount Due
+        r"(?:Total|Invoice)\s*Amount\s*Due\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        r"Amount\s*Due\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # FR: Montant Total à Payer / Montant de la facture dû
+        r"Montant\s+Total\s+à\s+Payer\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        r"Montant\s+de\s+la\s+facture\s+dû\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # ES: Importe Total a Pagar / Importe de factura adeudado
+        r"Importe\s+Total\s+a\s+Pagar\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        r"Importe\s+de\s+factura\s+adeudado\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # IT: Importo Totale Dovuto / Importo della fattura dovuto / Importo Fatturato Dovuto
+        r"Importo\s+(?:Totale|della\s+fattura|Fatturato)\s+Dovuto\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # IT: Importo Totale (Tasse Incluse) on same line
+        r"Importo\s+Totale\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # DE: Fälliger Gesamtbetrag / Fälliger Rechnungsbetrag
+        r"Fälliger\s+(?:Gesamt|Rechnungs)betrag\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # PL: Należna kwota / Całkowita kwota
+        r"Należna\s+kwota\s*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        r"Całkowita\s+kwota[^\n]*\n\s*([\d.,]+)\s*[A-Z]{3}",
+        # Generic: Suma / Subtotal
+        r"(?:Suma|Subtotal|Totale)\s+(?:częściowa|parziale|Parziale)[^\n]*\n\s*([\d.,]+)\s+[A-Z]{3}",
+    ]
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            return m.group(1).replace(",", ".").replace(" ", "")
     return None
 
 
 def _extract_currency(text: str) -> str | None:
-    # Known currency codes only
     currencies = "USD|EUR|GBP|CNY|AUD|JPY|CAD|INR|BRL|PLN|SEK|CHF|MXN|KRW|NOK|DKK|NZD|SGD|HKD|TWD|THB|MYR|IDR|PHP|ZAR|RUB|TRY|AED|SAR"
 
-    # Pattern 1: "Invoice Currency" / "Devise de facturation" / "Moneda de la factura" / "Waluta faktury"
-    m = re.search(rf"(?:Invoice|Devise|Moneda|Waluta)\s+(?:Currency|de facturation|de la factura|faktury)?\s*:?\s*({currencies})", text, re.IGNORECASE)
+    # Explicit currency field
+    m = re.search(
+        rf"(?:Invoice|Devise|Moneda|Waluta|Valuta|Währung)\s+(?:Currency|de facturation|de la factura|faktury|della fattura|der Rechnung)?\s*:?\s*({currencies})",
+        text, re.IGNORECASE
+    )
     if m:
         return m.group(1).upper()
 
-    # Pattern 2: currency code next to an amount
+    # Currency next to amount
     m = re.search(rf"[\d.,]+\s+({currencies})\b", text, re.IGNORECASE)
     if m:
         return m.group(1).upper()
@@ -67,62 +62,56 @@ def _extract_currency(text: str) -> str | None:
 
 
 def _extract_invoice_no(text: str) -> str | None:
-    # Newline format: "Invoice Number\nXXXXX" or "Numéro de facture\nXXXXX"
-    m = re.search(r"(?:Invoice\s+Number|Numéro\s+de\s+facture|Número\s+de\s+factura|Numer\s+faktury)\s*\n\s*(?:\xa0\s*)?([A-Za-z0-9][\w\-]{4,})", text, re.IGNORECASE)
-    if m:
-        return m.group(1)
-    # Same-line format: "Numer faktury: XXXXX"
-    m = re.search(r"(?:Numer\s+faktury|Invoice\s+Number|Numéro\s+de\s+facture)\s*:\s*([A-Za-z0-9][\w\-]{4,})", text, re.IGNORECASE)
-    if m:
-        return m.group(1)
+    patterns = [
+        # Newline format
+        r"Invoice\s+Number\s*\n\s*(?:\xa0\s*)?([A-Za-z0-9][\w\-]{4,})",
+        r"Numéro\s+de\s+facture\s*\n\s*(?:\xa0\s*)?([A-Za-z0-9][\w\-]{4,})",
+        r"Número\s+de\s+factura\s*\n\s*(?:\xa0\s*)?([A-Za-z0-9][\w\-]{4,})",
+        r"Numero\s+della\s+fattura\s*\n\s*(?:\xa0\s*)?([A-Za-z0-9][\w\-]{4,})",
+        r"Nummer\s+der\s+Rechnung\s*\n\s*(?:\xa0\s*)?([A-Za-z0-9][\w\-]{4,})",
+        # Same-line with colon
+        r"(?:Numero|Numéro|Número|Numer)\s+(?:Di\s+)?(?:Fattura|facture|factura|faktury)\s*:\s*([A-Za-z0-9][\w\-]{4,})",
+        r"Invoice\s+Number\s*:\s*([A-Za-z0-9][\w\-]{4,})",
+        r"(?:Nummer\s+der\s+)?Rechnung(?:snummer)?\s*:\s*([A-Za-z0-9][\w\-]{4,})",
+    ]
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            return m.group(1)
     return None
 
 
 def _extract_date(text: str) -> str | None:
-    # Newline format - numeric: "Invoice Date\n02-01-2026" or "Date de facturation\n02-01-2026"
-    m = re.search(
-        r"(?:Invoice|Date|Data|Fecha)\s*(?:Date|de facturation|de la factura|de factura|faktury)?\s*\n\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1)
-    # Newline format - month name: "01-Jan-2026"
-    m = re.search(
-        r"(?:Invoice|Date|Data|Fecha)\s*(?:Date|de facturation|de la factura|de factura|faktury)?\s*\n\s*(\d{1,2}[-\s]\w{3}[-\s]\d{2,4})",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1)
-    # Same-line format: "Data faktury: 02-01-2026"
-    m = re.search(
-        r"(?:Date|Data|Fecha)\s*(?:de\s+(?:facturation|factura|la factura)|faktury)?\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1)
+    patterns = [
+        # Newline format - numeric
+        r"(?:Invoice\s+Date|Date\s+de\s+facturation|Fecha\s+de\s+la\s+factura|Data\s+della\s+fattura|Datum\s+der\s+Rechnung)\s*\n\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+        # Newline format - month name
+        r"(?:Invoice\s+Date|Date\s+de\s+facturation|Fecha\s+de\s+la\s+factura|Data\s+della\s+fattura|Datum\s+der\s+Rechnung)\s*\n\s*(\d{1,2}[-\s]\w{3}[-\s]\d{2,4})",
+        # Same-line with colon
+        r"(?:Data|Date|Fecha|Datum)\s+(?:Della?\s+)?(?:Fattura|facturation|factura|Rechnung|faktury)\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+        r"Invoice\s+Date\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+    ]
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            return m.group(1)
     return None
 
 
 def _extract_invoice_period(text: str) -> str | None:
-    # Newline format with numeric dates
-    m = re.search(
-        r"(?:Invoice|Période|Periodo|Okres|Date)\s*(?:Period|de facturation|de facturación|faktury)?\s*\n\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\s*[-–]\s*\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1).strip()
-    # Newline format with month names: "31-Dec-2025 - 01-Jan-2026"
-    m = re.search(
-        r"(?:Invoice|Période|Periodo|Okres|Date)\s*(?:Period|de facturation|de facturación|faktury)?\s*\n\s*(\d{1,2}[-\s]\w{3}[-\s]\d{2,4}\s*[-–]\s*\d{1,2}[-\s]\w{3}[-\s]\d{2,4})",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1).strip()
-    # Same-line format: "Okres faktury: 17-12-2025 do 01-01-2026"
-    m = re.search(
-        r"(?:Period|Période|Periodo|Okres)\s*(?:de\s+factur(?:ation|ación)|faktury)?\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\s*(?:[-–do]+\s*)\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
-        text, re.IGNORECASE
-    )
-    if m:
-        return m.group(1).strip().replace(" do ", " - ")
+    patterns = [
+        # Newline numeric range
+        r"(?:Invoice\s+Period|Période\s+de\s+facturation|Periodo\s+della\s+fattura|Rechnungszeitraum|Periodo\s+de\s+facturación|Okres\s+faktury)\s*\n\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\s*[-–]\s*\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+        # Newline month name range
+        r"(?:Invoice\s+Period|Période\s+de\s+facturation|Periodo\s+della\s+fattura|Rechnungszeitraum|Periodo\s+de\s+facturación)\s*\n\s*(\d{1,2}[-\s]\w{3}[-\s]\d{2,4}\s*[-–]\s*\d{1,2}[-\s]\w{3}[-\s]\d{2,4})",
+        # Same-line colon: "Periodo Della Fattura: 01-01-2026 al 02-02-2026"
+        r"(?:Periodo|Période|Period|Rechnungszeitraum|Okres)\s+(?:Della?\s+)?(?:Fattura|facturation|Rechnung|faktury)\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\s*(?:[-–al]+\s*)\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+        # Polish same-line: "Okres faktury: 17-12-2025 do 01-01-2026"
+        r"Okres\s+faktury\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\s*(?:[-–do]+\s*)\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+    ]
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            result = m.group(1).strip()
+            return result.replace(" do ", " - ").replace(" al ", " - ")
     return None
